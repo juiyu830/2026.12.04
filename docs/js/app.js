@@ -14,6 +14,7 @@ let toastTimer;
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 }
+function formatAmount(value) { return Number(value).toLocaleString("zh-TW", { maximumFractionDigits: 3 }); }
 function notify(message) {
   toast.textContent = message;
   toast.classList.add("show");
@@ -75,7 +76,7 @@ function renderShell(content, title, subtitle = "") {
           <button class="nav-button ${active === "settings" ? "active" : ""}" data-nav="settings"><span class="nav-icon" aria-hidden="true">◉</span><span class="nav-text">偏好與紀錄</span></button>
         </nav>
         <div class="sidebar-spacer"></div>
-        <div class="sidebar-note"><strong>食材優先</strong><br>只推薦現有食材可完成的兩道菜組合。數量未知時會清楚標示。</div>
+        <div class="sidebar-note"><strong>食材優先</strong><br>優先推薦現有食材可做的料理，也會列出少量補買方案。</div>
         <div class="profile-mini"><span class="avatar">${esc(initials)}</span><div><strong>${esc(state.user?.displayName)}</strong><span>模擬 Google 帳戶</span></div></div>
       </aside>
       <div class="main-column">
@@ -128,26 +129,39 @@ function renderPlan() {
         </section>
         ${error}
       </div>
-      <aside class="card cta-card"><span class="eyebrow" style="color:#e6b78c">SMART PLANNING</span><h3>讓現有食材剛好成餐</h3><p>只回傳符合不吃食材、份量及數量條件的兩道菜方案。找不到時會說明原因，不以缺料料理充數。</p><button class="primary-button" id="getRecommendations" type="button" ${state.loading ? "disabled" : ""}>${state.loading ? `<span class="loading-dot"></span> 正在整理食譜…` : "取得料理推薦　→"}</button><div class="mini-fact"><b>01</b><span>最多兩組方案，每組兩道不同料理。</span></div><div class="mini-fact"><b>02</b><span>同一食材會先加總再檢查是否足量。</span></div><div class="mini-fact"><b>03</b><span>料理資料為模擬食譜，不連接 Firebase。</span></div></aside>
+      <aside class="card cta-card"><span class="eyebrow" style="color:#e6b78c">SMART PLANNING</span><h3>讓現有食材剛好成餐</h3><p>每道菜至少使用一項你選的食材。可直接製作的方案排前面，也會列出最多缺 3 種必要食材的補買方案。</p><button class="primary-button" id="getRecommendations" type="button" ${state.loading ? "disabled" : ""}>${state.loading ? `<span class="loading-dot"></span> 正在整理食譜…` : "取得料理推薦　→"}</button><div class="mini-fact"><b>01</b><span>最多兩組方案，每組兩道不同料理。</span></div><div class="mini-fact"><b>02</b><span>共用食材會加總，缺料也會合併列出。</span></div><div class="mini-fact"><b>03</b><span>料理資料為模擬食譜，不連接 Firebase。</span></div></aside>
     </div>`;
   renderShell(content, "料理規劃", "從現有食材開始，快速完成一餐");
 }
 
 function renderPlanCard(plan, index) {
   const unknown = plan.hasUserConfirmedQuantities;
+  const needsShopping = plan.missingIngredients.length > 0;
+  const missingRows = needsShopping ? `<div class="missing-list"><strong>還需要補買</strong><ul>${plan.missingIngredients.map((item) => {
+    const name = ingredientById(item.ingredientId)?.name || item.ingredientId;
+    const usedBy = item.usedBy.map((recipeId) => plan.recipes.find((recipe) => recipe.id === recipeId)?.name).filter(Boolean).join("、");
+    return `<li><span><b>${esc(name)}</b> ${formatAmount(item.toBuy)} ${esc(item.unit)}</span><span class="missing-used-by">用於 ${esc(usedBy)}</span></li>`;
+  }).join("")}</ul></div>` : "";
   return `<article class="card plan-card">
-    <div class="plan-top"><div><span class="plan-label">MEAL PLAN 0${index + 1}</span><h3>兩道菜，剛好一餐</h3><p>${plan.servings} 人份 · ${plan.timeMinutes} 分鐘內可完成（含備料）</p></div><span class="status-chip ${unknown ? "caution" : ""}">${unknown ? "⚠ 有食材由你確認，未作數值核算" : "✓ 食材總量已核對"}</span></div>
+    <div class="plan-top"><div><span class="plan-label">MEAL PLAN 0${index + 1}</span><h3>兩道菜，剛好一餐</h3><p>${plan.servings} 人份 · ${plan.timeMinutes} 分鐘內可完成（含備料）</p></div><span class="status-chip ${needsShopping || unknown ? "caution" : ""}">${needsShopping ? `需補買 ${plan.missingIngredientCount} 種` : unknown ? "⚠ 有食材由你確認，未作數值核算" : "✓ 現有食材可做"}</span></div>
     <div class="dish-grid">${plan.recipes.map((recipe, dishIndex) => `<div class="dish-tile"><div><span class="dish-emoji" aria-hidden="true">${esc(recipe.emoji)}</span><h4>${esc(recipe.name)}</h4><p>${recipe.prepMinutes + recipe.cookMinutes} 分鐘 · ${plan.servings} 人份</p></div><span class="eyebrow" style="color:${dishIndex ? "#9e623d" : "#39705c"}">${dishIndex ? "DISH 02" : "DISH 01"}</span></div>`).join("")}</div>
+    ${missingRows}
     <div class="plan-footer"><div class="plan-metrics"><span>共用食材 <strong>${plan.totals.length} 項</strong></span><span>人數 <strong>${plan.servings} 人</strong></span><span>${unknown ? "含使用者確認項目" : "所有必要食材已核算"}</span></div><button class="primary-button" data-open-plan="${esc(plan.id)}">查看料理與用量　→</button></div>
   </article>`;
 }
 
 function renderResults() {
   const reasonList = state.noResultReasons.length ? `<ul class="no-result-reasons">${state.noResultReasons.map((reason) => `<li>${esc(reason)}</li>`).join("")}</ul>` : "";
+  const readyPlans = state.plans.filter((plan) => plan.missingIngredientCount === 0);
+  const shoppingPlans = state.plans.filter((plan) => plan.missingIngredientCount > 0);
+  const resultGroups = [
+    readyPlans.length ? `<section class="results-group"><div class="results-group-head"><div><span class="eyebrow">READY WITH YOUR INGREDIENTS</span><h3>現有食材可做</h3></div><span class="group-count">${readyPlans.length} 組</span></div><div class="results-list">${readyPlans.map((plan) => renderPlanCard(plan, state.plans.indexOf(plan))).join("")}</div></section>` : "",
+    shoppingPlans.length ? `<section class="results-group"><div class="results-group-head"><div><span class="eyebrow">A FEW THINGS TO BUY</span><h3>補買少量食材可做</h3><p>每組最多補買 3 種必要食材，已合併兩道菜的共用缺料。</p></div><span class="group-count">${shoppingPlans.length} 組</span></div><div class="results-list">${shoppingPlans.map((plan) => renderPlanCard(plan, state.plans.indexOf(plan))).join("")}</div></section>` : "",
+  ].filter(Boolean).join("");
   const resultContent = state.plans.length
-    ? `<div class="results-toolbar"><button class="back-link" data-nav="plan">← 返回修改食材與條件</button><span class="step-pill">${state.plans.length} 組可行方案</span></div><div class="results-list">${state.plans.map(renderPlanCard).join("")}</div>`
-    : `<section class="card no-results"><div class="no-results-mark" aria-hidden="true">⌕</div><h3>目前條件找不到完整的兩道菜方案</h3><p>我們沒有顯示需要額外購買食材或無法核對用量的料理。可先檢查以下原因，再調整條件。</p>${reasonList}<div class="suggestion-row"><button class="secondary-button" data-nav="plan">修改食材與條件</button></div></section>`;
-  const content = `<div class="page-intro"><div><span class="eyebrow">YOUR MEAL PLANS</span><h2>為你配好的兩道菜</h2><p>每個方案都已套用不吃食材與時間條件，並將兩道料理的共用食材需求加總。</p></div><span class="step-pill">STEP 02 / 02</span></div>${resultContent}`;
+    ? `<div class="results-toolbar"><button class="back-link" data-nav="plan">← 返回修改食材與條件</button><span class="step-pill">${state.plans.length} 組推薦方案</span></div>${resultGroups}`
+    : `<section class="card no-results"><div class="no-results-mark" aria-hidden="true">⌕</div><h3>目前條件找不到符合的兩道菜方案</h3><p>每道料理都需用到至少一項你選的食材，並且最多補買 3 種必要食材。可檢查數量、偏好與時間條件後再試一次。</p>${reasonList}<div class="suggestion-row"><button class="secondary-button" data-nav="plan">修改食材與條件</button></div></section>`;
+  const content = `<div class="page-intro"><div><span class="eyebrow">YOUR MEAL PLANS</span><h2>為你配好的兩道菜</h2><p>現有食材可做的方案優先顯示；需要補買的食材與數量會列在方案旁。</p></div><span class="step-pill">STEP 02 / 02</span></div>${resultContent}`;
   renderShell(content, "推薦結果", state.plans.length ? "選一組方案，查看食材總量與料理步驟" : "請調整輸入條件");
 }
 
@@ -160,7 +174,13 @@ function renderDetail() {
       <ol class="step-list">${recipe.steps.map((step) => `<li>${esc(step)}</li>`).join("")}</ol>
       ${state.swapFor === recipe.id ? renderSwapPanel(plan, recipe) : ""}
     </article>`).join("");
-  const totalRows = plan.totals.map((item) => `<div class="total-row"><strong>${esc(ingredientById(item.ingredientId)?.name || item.ingredientId)}</strong><span>兩道菜合計 ${item.needed.toLocaleString("zh-TW", { maximumFractionDigits: 3 })} ${esc(item.unit)}${item.available === null ? " · 數量未核算" : ` · 現有 ${item.available} ${esc(item.unit)}`}</span><span class="status-chip ${item.status === "user-confirmed" ? "caution" : ""}">${item.status === "user-confirmed" ? "你已確認備足" : "已核對"}</span></div>`).join("");
+  const totalRows = plan.totals.map((item) => {
+    const shortage = item.status === "missing" || item.status === "shortage";
+    const amountInfo = item.available === null ? "數量未核算" : `現有 ${formatAmount(item.available)} ${esc(item.unit)}`;
+    const buyInfo = shortage ? ` · 還需補買 ${formatAmount(item.toBuy)} ${esc(item.unit)}` : "";
+    const statusText = shortage ? "需補買" : item.status === "user-confirmed" ? "你已確認備足" : "已核對";
+    return `<div class="total-row"><strong>${esc(ingredientById(item.ingredientId)?.name || item.ingredientId)}</strong><span>兩道菜合計 ${formatAmount(item.needed)} ${esc(item.unit)} · ${amountInfo}${buyInfo}</span><span class="status-chip ${shortage || item.status === "user-confirmed" ? "caution" : ""}">${statusText}</span></div>`;
+  }).join("");
   const content = `<div class="detail-head"><div><button class="back-link" data-nav="results">← 返回推薦結果</button><h2>兩道菜的料理與用量</h2><p>${plan.servings} 人份 · 估計 ${plan.timeMinutes} 分鐘內完成（以較長料理時間計）</p></div><span class="status-chip ${plan.hasUserConfirmedQuantities ? "caution" : ""}">${plan.hasUserConfirmedQuantities ? "含使用者確認的未知數量" : "必要食材已核算"}</span></div>
     <section class="card card-pad"><div class="detail-section"><h3>食材總需求</h3><div class="total-list">${totalRows}</div><p class="helper">數量比較使用食譜原始精度；只有單位可明確比較時才顯示核算結果。</p></div><div class="detail-section"><h3>料理步驟</h3>${recipeCards}</div><div class="detail-actions"><button class="primary-button" id="markComplete" ${plan.completed ? "disabled" : ""}>${plan.completed ? "已記錄完成 ✓" : "標記這餐已完成"}</button><button class="outline-button" data-nav="results">返回方案</button></div></section>`;
   renderShell(content, "料理詳情", "核對總量，再跟著步驟完成料理");

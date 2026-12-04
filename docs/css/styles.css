@@ -139,6 +139,11 @@ a { color: inherit; }
 .mini-fact b { color: #f4c49a; }
 
 .results-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1rem; }
+.results-group { margin-top: 1.5rem; }
+.results-group-head { display: flex; justify-content: space-between; align-items: start; gap: 1rem; margin-bottom: .75rem; }
+.results-group-head h3 { margin: .2rem 0; font-size: 1.1rem; }
+.results-group-head p { margin: .2rem 0 0; color: var(--muted); font-size: .8rem; }
+.group-count { flex: none; padding: .35rem .65rem; border-radius: 999px; background: #f1f3ed; color: #526256; font-size: .75rem; font-weight: 700; }
 .results-list { display: grid; gap: 1rem; }
 .plan-card { padding: clamp(1rem, 2.5vw, 1.5rem); }
 .plan-top { display: flex; justify-content: space-between; gap: 1rem; align-items: start; margin-bottom: 1rem; }
@@ -154,6 +159,11 @@ a { color: inherit; }
 .plan-footer { display: flex; justify-content: space-between; align-items: center; gap: .8rem; flex-wrap: wrap; padding-top: 1rem; margin-top: 1rem; border-top: 1px solid var(--line); }
 .plan-metrics { display: flex; gap: 1rem; flex-wrap: wrap; color: var(--muted); font-size: .78rem; }
 .plan-metrics strong { color: var(--ink); }
+.missing-list { margin-top: 1rem; padding: .9rem 1rem; border: 1px solid #f0d8bd; border-radius: 12px; background: #fff9f2; color: #6f4e32; font-size: .82rem; }
+.missing-list > strong { display: block; margin-bottom: .35rem; color: #694523; }
+.missing-list ul { display: grid; gap: .35rem; margin: 0; padding-left: 1.15rem; }
+.missing-list li { display: flex; justify-content: space-between; gap: .5rem 1rem; align-items: baseline; }
+.missing-used-by { color: #8a7766; font-size: .74rem; text-align: right; }
 .status-chip { display: inline-flex; gap: .35rem; align-items: center; padding: .35rem .6rem; border-radius: 999px; background: #e7f1e7; color: #356147; font-size: .7rem; font-weight: 700; }
 .status-chip.caution { background: #fff0dc; color: #87551d; }
 .no-results { padding: clamp(1.5rem, 4vw, 2.5rem); text-align: center; }
@@ -256,6 +266,10 @@ a { color: inherit; }
   .plan-top .status-chip { margin-top: .5rem; }
   .plan-footer { align-items: start; }
   .plan-footer .primary-button, .plan-footer .secondary-button { width: 100%; }
+  .results-toolbar { align-items: start; }
+  .results-group-head { gap: .5rem; }
+  .missing-list li { display: block; }
+  .missing-used-by { display: block; text-align: left; }
   .settings-grid { grid-template-columns: 1fr; }
   .detail-head { display: block; }
   .detail-head .back-link { margin-bottom: .6rem; }

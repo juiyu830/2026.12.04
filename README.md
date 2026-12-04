@@ -24,6 +24,8 @@ python -m http.server 8000 --directory docs
 - `docs/js/mockServices.js`：模擬登入、Firestore 存取介面；後續可替換為 Firebase adapter。
 - `docs/js/mockData.js`：模擬食材目錄與 20 筆展示食譜。
 
+推薦時每道菜至少使用一項已選食材。可直接製作的方案優先顯示；符合條件但缺少必要食材的方案也會列出，每組最多缺 3 種，顯示跨兩道菜合併後的購買量。已選食材數量不足時顯示補足差額，可省略調味料不計入缺料種類。版本 1.1 的完整規格見 `spec/SmartMeal_最終系統規格書_v1.1.docx` 與 PDF。
+
 登入按鈕會建立固定展示帳戶。模擬偏好與完成紀錄存在瀏覽器 `localStorage`，不會送往 Google 或 Firebase。
 
 ## 功能測試
@@ -32,7 +34,7 @@ python -m http.server 8000 --directory docs
 npm test
 ```
 
-測試涵蓋份量換算、共享食材加總、不足排除、未知數量確認、不吃食材及料理時間條件。
+測試涵蓋份量換算、共享食材加總、缺料種類上限、補買數量差額、可直接製作方案排序、未知數量確認、不吃食材及料理時間條件。
 
 ## 後續 Firebase 接點
 

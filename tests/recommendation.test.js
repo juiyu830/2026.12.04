@@ -29,14 +29,15 @@ test("compares entered kg amounts against recipe grams", () => {
   assert.equal(result.plan.totals.find((item) => item.ingredientId === "tomato").available, 200);
 });
 
-test("adds shared ingredient quantity across both dishes before checking", () => {
+test("adds shared ingredient quantity across both dishes and calculates the shortage", () => {
   const first = r("a", [["tomato", 100]]);
   const second = r("b", [["tomato", 150]]);
   const enough = evaluatePair(first, second, opts({ tomato: { amount: 250 } }));
   const short = evaluatePair(first, second, opts({ tomato: { amount: 249 } }));
   assert.equal(enough.ok, true);
   assert.equal(enough.plan.totals[0].needed, 250);
-  assert.equal(short.ok, false);
+  assert.equal(short.ok, true);
+  assert.equal(short.plan.missingIngredients[0].toBuy, 1);
 });
 
 test("does not treat unknown quantity as sufficient without explicit confirmation", () => {
@@ -72,9 +73,58 @@ test("excludes recipes that are not verified", () => {
   assert.equal(evaluatePair(verified, draft, opts({ x: { amount: 20 }, y: { amount: 20 } })).ok, false);
 });
 
-test("explains insufficient ingredient quantities with actionable text", () => {
+test("combines missing ingredients across both dishes and respects the three-kind limit", () => {
+  const first = r("a", [["cabbage", 100], ["greenOnion", 10]]);
+  const second = r("b", [["cabbage", 50], ["tofu", 100], ["egg", 1, "個"]]);
+  const data = opts({ cabbage: { amount: 150, unit: "g" } });
+  const result = evaluatePair(first, second, data);
+  assert.equal(result.ok, true);
+  assert.equal(result.plan.missingIngredientCount, 3);
+  assert.deepEqual(result.plan.missingIngredients.map((item) => item.ingredientId).sort(), ["egg", "greenOnion", "tofu"]);
+  assert.equal(result.plan.missingIngredients.find((item) => item.ingredientId === "greenOnion").toBuy, 10);
+  assert.equal(evaluatePair(first, second, { ...data, maxMissingIngredients: 2 }).ok, false);
+});
+
+test("combines a shared missing ingredient once and excludes optional seasonings", () => {
+  const first = r("a", [["tomato", 100], ["soy", 5, "ml"]]);
+  const second = r("b", [["tomato", 100], ["soy", 8, "ml"], ["oil", 5, "ml", false]]);
+  const result = evaluatePair(first, second, opts({ tomato: { amount: 200 } }));
+  assert.equal(result.ok, true);
+  assert.equal(result.plan.missingIngredientCount, 1);
+  assert.equal(result.plan.missingIngredients[0].ingredientId, "soy");
+  assert.equal(result.plan.missingIngredients[0].toBuy, 13);
+});
+
+test("lists the selected ingredient shortage as a buy amount", () => {
   const first = r("a", [["tomato", 100]]);
-  const second = r("b", [["tomato", 150]]);
+  const second = r("b", [["tomato", 50]]);
+  const result = evaluatePair(first, second, opts({ tomato: { amount: 120 } }));
+  assert.equal(result.ok, true);
+  assert.equal(result.plan.missingIngredients[0].toBuy, 30);
+  assert.equal(result.plan.missingIngredients[0].status, "shortage");
+});
+
+test("ranks ready plans ahead of plans that need shopping", () => {
+  const recipes = [
+    r("ready-a", [["x", 10]]), r("ready-b", [["y", 10]]),
+    r("partial-a", [["x", 10], ["z", 1]]), r("partial-b", [["y", 10], ["w", 1]]),
+  ];
+  const plans = findPlans(recipes, opts({ x: { amount: 20 }, y: { amount: 20 } }), 4);
+  assert.equal(plans[0].missingIngredientCount, 0);
+  assert.ok(plans.slice(1).every((plan) => plan.missingIngredientCount > 0));
+});
+
+test("each dish may use only one of the selected ingredients", () => {
+  const first = r("a", [["cabbage", 100]]);
+  const second = r("b", [["cabbage", 50], ["tofu", 100]]);
+  const result = evaluatePair(first, second, opts({ cabbage: { amount: 150 }, pork: { amount: 120 } }));
+  assert.equal(result.ok, true);
+  assert.equal(result.plan.selectedIngredientCount, 1);
+});
+
+test("explains when every pair exceeds the missing ingredient cap", () => {
+  const first = r("a", [["tomato", 100], ["egg", 1, "個"], ["greenOnion", 5]]);
+  const second = r("b", [["tomato", 100], ["tofu", 100], ["rice", 100]]);
   const reasons = diagnoseNoResult([first, second], opts({ tomato: { amount: 200 } }));
-  assert.ok(reasons.some((reason) => reason.includes("加總後的需求超過")));
+  assert.ok(reasons.some((reason) => reason.includes("補買超過 3 種")));
 });

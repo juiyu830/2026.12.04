@@ -1,4 +1,5 @@
 const EPSILON = 1e-8;
+export const DEFAULT_MAX_MISSING_INGREDIENTS = 3;
 const UNIT_DEFINITIONS = {
   g: { dimension: "mass", factor: 1 }, kg: { dimension: "mass", factor: 1000 },
   ml: { dimension: "volume", factor: 1 }, L: { dimension: "volume", factor: 1000 },
@@ -28,9 +29,18 @@ function recipeAllowed(recipe, options) {
   return true;
 }
 
+function usesSelectedIngredient(recipe, selectedIds) {
+  return recipe.ingredients.some((item) => item.required !== false && selectedIds.has(item.ingredientId));
+}
+
 export function evaluatePair(first, second, options) {
   if (!first || !second || first.id === second.id) return { ok: false, reason: "方案需包含兩道不同料理。" };
   if (!recipeAllowed(first, options) || !recipeAllowed(second, options)) return { ok: false, reason: "料理不符合已設定條件。" };
+
+  const selectedIds = new Set(options.available.keys());
+  if (!usesSelectedIngredient(first, selectedIds) || !usesSelectedIngredient(second, selectedIds)) {
+    return { ok: false, reason: "每道料理都必須使用至少一項已選食材。" };
+  }
 
   const totals = new Map();
   for (const recipe of [first, second]) {
@@ -38,32 +48,46 @@ export function evaluatePair(first, second, options) {
       if (item.required === false) continue;
       const amount = scaleAmount(item.amount, recipe.baseServings, options.servings);
       if (amount === null) return { ok: false, reason: "食譜份量資料不完整。" };
-      const current = totals.get(item.ingredientId) ?? { ingredientId: item.ingredientId, needed: 0, unit: item.unit };
+      const current = totals.get(item.ingredientId) ?? { ingredientId: item.ingredientId, needed: 0, unit: item.unit, usedBy: [] };
       const comparableAmount = convertAmount(amount, item.unit, current.unit);
       if (comparableAmount === null) return { ok: false, reason: "食材單位無法核算。" };
       current.needed += comparableAmount;
+      if (!current.usedBy.includes(recipe.id)) current.usedBy.push(recipe.id);
       totals.set(item.ingredientId, current);
     }
   }
 
   const checkedTotals = [];
+  const missingIngredients = [];
   for (const total of totals.values()) {
     const available = options.available.get(total.ingredientId);
-    if (!available) return { ok: false, reason: "缺少必要食材。" };
+    if (!available) {
+      const shortage = { ...total, available: 0, toBuy: total.needed, status: "missing" };
+      checkedTotals.push(shortage);
+      missingIngredients.push(shortage);
+      continue;
+    }
     if (available.status === "unknown") return { ok: false, reason: "尚有食材數量未確認。" };
     if (available.status === "confirmed") {
-      checkedTotals.push({ ...total, available: null, status: "user-confirmed" });
+      checkedTotals.push({ ...total, available: null, toBuy: 0, status: "user-confirmed" });
       continue;
     }
     const availableAmount = convertAmount(available.amount, available.unit, total.unit);
     if (availableAmount === null || !Number.isFinite(available.amount)) {
       return { ok: false, reason: "食材單位或數量無法核算。" };
     }
-    if (total.needed - availableAmount > EPSILON) return { ok: false, reason: "食材總需求超過現有數量。" };
-    checkedTotals.push({ ...total, available: availableAmount, status: "verified" });
+    const toBuy = Math.max(0, total.needed - availableAmount);
+    const checked = { ...total, available: availableAmount, toBuy, status: toBuy > EPSILON ? "shortage" : "verified" };
+    checkedTotals.push(checked);
+    if (toBuy > EPSILON) missingIngredients.push(checked);
   }
 
-  const usedIngredientCount = totals.size;
+  const maxMissing = options.maxMissingIngredients ?? DEFAULT_MAX_MISSING_INGREDIENTS;
+  if (missingIngredients.length > maxMissing) {
+    return { ok: false, reason: "需要補買的必要食材種類超過上限。" };
+  }
+
+  const selectedIngredientCount = [...totals.keys()].filter((id) => selectedIds.has(id)).length;
   const timeMinutes = Math.max(first.totalMinutes, second.totalMinutes);
   return {
     ok: true,
@@ -71,13 +95,23 @@ export function evaluatePair(first, second, options) {
       id: [first.id, second.id].sort().join("--"),
       recipes: [first, second],
       totals: checkedTotals,
+      missingIngredients,
+      missingIngredientCount: missingIngredients.length,
+      selectedIngredientCount,
       servings: options.servings,
       timeMinutes,
-      usedIngredientCount,
+      usedIngredientCount: totals.size,
       hasUserConfirmedQuantities: checkedTotals.some((item) => item.status === "user-confirmed"),
       completed: false,
     },
   };
+}
+
+function comparePlans(a, b) {
+  return a.missingIngredientCount - b.missingIngredientCount
+    || b.selectedIngredientCount - a.selectedIngredientCount
+    || a.timeMinutes - b.timeMinutes
+    || a.id.localeCompare(b.id);
 }
 
 export function findPlans(recipes, options, limit = 2) {
@@ -88,7 +122,7 @@ export function findPlans(recipes, options, limit = 2) {
       if (result.ok) candidates.push(result.plan);
     }
   }
-  candidates.sort((a, b) => b.usedIngredientCount - a.usedIngredientCount || a.timeMinutes - b.timeMinutes || a.id.localeCompare(b.id));
+  candidates.sort(comparePlans);
   return candidates.slice(0, limit);
 }
 
@@ -109,11 +143,11 @@ export function diagnoseNoResult(recipes, options) {
     }
   }
   const mapped = [];
-  if (reasons.has("缺少必要食材。")) mapped.push("現有食材未涵蓋部分料理的必要食材。");
-  if (reasons.has("食材總需求超過現有數量。")) mapped.push("共用食材加總後的需求超過你輸入的數量。");
+  if (reasons.has("每道料理都必須使用至少一項已選食材。")) mapped.push("目前無法讓兩道料理都使用你選的食材，請增加可用食材或調整條件。");
+  if (reasons.has("需要補買的必要食材種類超過上限。")) mapped.push(`符合的料理組合都需要補買超過 ${options.maxMissingIngredients ?? DEFAULT_MAX_MISSING_INGREDIENTS} 種必要食材。`);
   if (reasons.has("尚有食材數量未確認。")) mapped.push("仍有必要食材數量未核實，請補上數量或確認備足。");
   if (reasons.has("食材單位或數量無法核算。") || reasons.has("食材單位無法核算。")) mapped.push("部分必要食材的數量或單位無法比較。");
-  return mapped.length ? mapped.slice(0, 3) : ["現有食材與條件無法組成完整的兩道菜方案。"];
+  return mapped.length ? mapped.slice(0, 3) : ["目前食材和條件沒有符合的兩道菜方案，請增加食材數量或調整條件。"];
 }
 
 export function replacementOptions(recipes, fixedRecipe, dislikedIds, timeLimit, servings, available, replacedId) {
@@ -125,5 +159,5 @@ export function replacementOptions(recipes, fixedRecipe, dislikedIds, timeLimit,
       return result.ok ? result.plan : null;
     })
     .filter(Boolean)
-    .sort((a, b) => a.timeMinutes - b.timeMinutes || a.id.localeCompare(b.id));
+    .sort(comparePlans);
 }
