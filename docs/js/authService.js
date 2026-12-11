@@ -2,7 +2,8 @@ import { mockAuthService } from "./mockServices.js";
 import { firebaseAuthConfigured, firebaseConfig } from "./firebaseConfig.js";
 
 const demoRequested = new URLSearchParams(window.location.search).get("demo") === "1";
-export const authMode = demoRequested ? "demo" : firebaseAuthConfigured ? "firebase" : "unconfigured";
+const isLocalhost = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+export const authMode = demoRequested && isLocalhost ? "demo" : firebaseAuthConfigured ? "firebase" : "unconfigured";
 export const canSignInWithGoogle = authMode !== "unconfigured";
 
 let firebaseContextPromise;

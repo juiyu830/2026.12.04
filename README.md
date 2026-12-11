@@ -1,6 +1,6 @@
 # SmartMeal 前端展示版
 
-依《SmartMeal 最終系統規格書》完成的 HTML、CSS、JavaScript 前端。Google 登入程式已接上 Firebase Authentication；仍待填入 Firebase Web App 設定並完成 Console 授權，才能實際登入。食譜與個人資料目前使用模擬服務，Firestore 尚未串接。
+依《SmartMeal 最終系統規格書》完成的 HTML、CSS、JavaScript 前端。Google 登入已接上 Firebase Authentication；食譜與個人資料目前使用模擬服務，Firestore 尚未串接。
 
 ## 開啟方式
 
@@ -21,14 +21,14 @@ python -m http.server 8000 --directory docs
 - `docs/index.html`、`docs/css/styles.css`：頁面框架與 RWD 樣式。
 - `docs/js/app.js`：畫面、操作事件及流程狀態。
 - `docs/js/recommendationEngine.js`：純函式推薦、份量縮放與跨料理總量核算。
-- `docs/js/authService.js`：Firebase Authentication Google 登入、登入狀態與登出；網址加入 `?demo=1` 可啟用展示登入。
+- `docs/js/authService.js`：Firebase Authentication Google 登入、登入狀態與登出；僅在 localhost 加入 `?demo=1` 可啟用展示登入。
 - `docs/js/firebaseConfig.js`：Firebase Web App 公開設定值。
 - `docs/js/mockServices.js`：模擬食譜、個人資料與帳戶專屬自訂食譜存取。
 - `docs/js/mockData.js`：本機食材目錄、別名與 42 筆展示食譜。
 
 推薦時每道菜至少使用一項已選食材。可直接製作的方案優先顯示；缺少必要食材的方案也會列出，並合併計算兩道菜的補買數量。已選食材數量不足時顯示補足差額，可省略調味料不計入缺料種類。版本 1.1 的完整規格見 `spec/SmartMeal_最終系統規格書_v1.1.docx` 與 PDF。
 
-正式模式使用 Firebase Authentication Google Provider；設定尚未完成時登入按鈕會停用，避免誤顯示登入成功。展示模式可用 `?demo=1` 開啟。偏好、完成紀錄與自訂食譜目前按登入 UID 存在瀏覽器 `localStorage`，尚未同步至 Firestore。
+正式模式使用 Firebase Authentication Google Provider；設定尚未完成時登入按鈕會停用，避免誤顯示登入成功。展示模式只可在 localhost 使用 `?demo=1` 開啟，正式網站會忽略此參數並使用 Firebase 登入。偏好、完成紀錄與自訂食譜目前按登入 UID 存在瀏覽器 `localStorage`，尚未同步至 Firestore。
 
 使用者可在「偏好與紀錄」建立、編輯及刪除個人食譜；食譜需填名稱、每份食材用量、製作時間和步驟，並納入兩道菜推薦、替換、份量換算及缺料核算。個人食譜只供該帳戶使用。
 
