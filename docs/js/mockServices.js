@@ -39,6 +39,26 @@ export const mockDataService = {
     try { return JSON.parse(localStorage.getItem(keyFor(uid, "history")) || "[]"); }
     catch { return []; }
   },
+  async getCustomRecipes(uid) {
+    await pause(80);
+    try { return JSON.parse(localStorage.getItem(keyFor(uid, "customRecipes")) || "[]"); }
+    catch { return []; }
+  },
+  async saveCustomRecipe(uid, recipe) {
+    await pause(80);
+    const recipesForUser = await this.getCustomRecipes(uid);
+    const index = recipesForUser.findIndex((item) => item.id === recipe.id);
+    if (index < 0) recipesForUser.unshift(clone(recipe));
+    else recipesForUser[index] = clone(recipe);
+    localStorage.setItem(keyFor(uid, "customRecipes"), JSON.stringify(recipesForUser));
+    return clone(recipe);
+  },
+  async deleteCustomRecipe(uid, recipeId) {
+    await pause(80);
+    const recipesForUser = (await this.getCustomRecipes(uid)).filter((item) => item.id !== recipeId);
+    localStorage.setItem(keyFor(uid, "customRecipes"), JSON.stringify(recipesForUser));
+    return recipesForUser;
+  },
   async addCompletedPlan(uid, plan) {
     await pause(120);
     const history = await this.getHistory(uid);
@@ -57,6 +77,7 @@ export const mockDataService = {
     await pause(120);
     localStorage.removeItem(keyFor(uid, "preferences"));
     localStorage.removeItem(keyFor(uid, "history"));
+    localStorage.removeItem(keyFor(uid, "customRecipes"));
     return true;
   },
 };

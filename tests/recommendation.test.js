@@ -73,16 +73,15 @@ test("excludes recipes that are not verified", () => {
   assert.equal(evaluatePair(verified, draft, opts({ x: { amount: 20 }, y: { amount: 20 } })).ok, false);
 });
 
-test("combines missing ingredients across both dishes and respects the three-kind limit", () => {
+test("combines every missing ingredient across both dishes", () => {
   const first = r("a", [["cabbage", 100], ["greenOnion", 10]]);
-  const second = r("b", [["cabbage", 50], ["tofu", 100], ["egg", 1, "個"]]);
+  const second = r("b", [["cabbage", 50], ["tofu", 100], ["egg", 1, "個"], ["rice", 100]]);
   const data = opts({ cabbage: { amount: 150, unit: "g" } });
   const result = evaluatePair(first, second, data);
   assert.equal(result.ok, true);
-  assert.equal(result.plan.missingIngredientCount, 3);
-  assert.deepEqual(result.plan.missingIngredients.map((item) => item.ingredientId).sort(), ["egg", "greenOnion", "tofu"]);
+  assert.equal(result.plan.missingIngredientCount, 4);
+  assert.deepEqual(result.plan.missingIngredients.map((item) => item.ingredientId).sort(), ["egg", "greenOnion", "rice", "tofu"]);
   assert.equal(result.plan.missingIngredients.find((item) => item.ingredientId === "greenOnion").toBuy, 10);
-  assert.equal(evaluatePair(first, second, { ...data, maxMissingIngredients: 2 }).ok, false);
 });
 
 test("combines a shared missing ingredient once and excludes optional seasonings", () => {
@@ -122,9 +121,9 @@ test("each dish may use only one of the selected ingredients", () => {
   assert.equal(result.plan.selectedIngredientCount, 1);
 });
 
-test("explains when every pair exceeds the missing ingredient cap", () => {
+test("explains when required ingredient units cannot be compared", () => {
   const first = r("a", [["tomato", 100], ["egg", 1, "個"], ["greenOnion", 5]]);
   const second = r("b", [["tomato", 100], ["tofu", 100], ["rice", 100]]);
-  const reasons = diagnoseNoResult([first, second], opts({ tomato: { amount: 200 } }));
-  assert.ok(reasons.some((reason) => reason.includes("補買超過 3 種")));
+  const reasons = diagnoseNoResult([first, second], opts({ tomato: { amount: 200, unit: "L" } }));
+  assert.ok(reasons.some((reason) => reason.includes("數量或單位無法比較")));
 });

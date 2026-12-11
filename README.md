@@ -1,6 +1,6 @@
 # SmartMeal 前端展示版
 
-依《SmartMeal 最終系統規格書》完成的 HTML、CSS、JavaScript 前端。登入、食譜資料及個人資料目前使用模擬服務；尚未串接 Firebase 或外部 AI API。
+依《SmartMeal 最終系統規格書》完成的 HTML、CSS、JavaScript 前端。Google 登入程式已接上 Firebase Authentication；仍待填入 Firebase Web App 設定並完成 Console 授權，才能實際登入。食譜與個人資料目前使用模擬服務，Firestore 尚未串接。
 
 ## 開啟方式
 
@@ -21,12 +21,25 @@ python -m http.server 8000 --directory docs
 - `docs/index.html`、`docs/css/styles.css`：頁面框架與 RWD 樣式。
 - `docs/js/app.js`：畫面、操作事件及流程狀態。
 - `docs/js/recommendationEngine.js`：純函式推薦、份量縮放與跨料理總量核算。
-- `docs/js/mockServices.js`：模擬登入、Firestore 存取介面；後續可替換為 Firebase adapter。
-- `docs/js/mockData.js`：模擬食材目錄與 20 筆展示食譜。
+- `docs/js/authService.js`：Firebase Authentication Google 登入、登入狀態與登出；網址加入 `?demo=1` 可啟用展示登入。
+- `docs/js/firebaseConfig.js`：Firebase Web App 公開設定值。
+- `docs/js/mockServices.js`：模擬食譜、個人資料與帳戶專屬自訂食譜存取。
+- `docs/js/mockData.js`：本機食材目錄、別名與 42 筆展示食譜。
 
-推薦時每道菜至少使用一項已選食材。可直接製作的方案優先顯示；符合條件但缺少必要食材的方案也會列出，每組最多缺 3 種，顯示跨兩道菜合併後的購買量。已選食材數量不足時顯示補足差額，可省略調味料不計入缺料種類。版本 1.1 的完整規格見 `spec/SmartMeal_最終系統規格書_v1.1.docx` 與 PDF。
+推薦時每道菜至少使用一項已選食材。可直接製作的方案優先顯示；缺少必要食材的方案也會列出，並合併計算兩道菜的補買數量。已選食材數量不足時顯示補足差額，可省略調味料不計入缺料種類。版本 1.1 的完整規格見 `spec/SmartMeal_最終系統規格書_v1.1.docx` 與 PDF。
 
-登入按鈕會建立固定展示帳戶。模擬偏好與完成紀錄存在瀏覽器 `localStorage`，不會送往 Google 或 Firebase。
+正式模式使用 Firebase Authentication Google Provider；設定尚未完成時登入按鈕會停用，避免誤顯示登入成功。展示模式可用 `?demo=1` 開啟。偏好、完成紀錄與自訂食譜目前按登入 UID 存在瀏覽器 `localStorage`，尚未同步至 Firestore。
+
+使用者可在「偏好與紀錄」建立、編輯及刪除個人食譜；食譜需填名稱、每份食材用量、製作時間和步驟，並納入兩道菜推薦、替換、份量換算及缺料核算。個人食譜只供該帳戶使用。
+
+食譜推薦完全使用隨網站提供的本機資料，不呼叫 AI 食譜服務。清單外食材可在個人偏好中建立對應食譜，之後即可參與推薦；推薦引擎會合併列出所有必要缺料。
+
+## Firebase Authentication 設定
+
+1. 在 Firebase Console 建立 Web App，將 `apiKey`、`authDomain`、`projectId`、`appId` 填入 `docs/js/firebaseConfig.js`。這些 Web 設定值會隨前端公開；不可放入服務帳戶金鑰或 Admin SDK 私鑰。
+2. 在 Authentication > Sign-in method 啟用 Google Provider，並設定支援電子郵件。
+3. 在 Authentication > Settings > Authorized domains 加入本機測試的 `localhost` 與正式網域 `juiyu830.github.io`（不含協定、路徑或連接埠）。
+4. 推送變更至 GitHub Pages 部署後，以正式網址測試 Google 登入及登出。
 
 ## 功能測試
 
@@ -34,8 +47,8 @@ python -m http.server 8000 --directory docs
 npm test
 ```
 
-測試涵蓋份量換算、共享食材加總、缺料種類上限、補買數量差額、可直接製作方案排序、未知數量確認、不吃食材及料理時間條件。
+測試涵蓋份量換算、共享食材加總、跨料理缺料合併、補買數量差額、可直接製作方案排序、未知數量確認、不吃食材及料理時間條件。
 
 ## 後續 Firebase 接點
 
-正式串接時以 Firebase Authentication 替換 `mockAuthService`，以 Firestore adapter 替換 `mockDataService`。推薦引擎不依賴 DOM 或服務實作，可沿用；個人文件需依登入 UID 套用 Firestore Security Rules。
+目前只有 Firebase Authentication 已串接。下一階段以 Firestore adapter 替換 `mockDataService`；個人文件需依登入 UID 套用 Firestore Security Rules。

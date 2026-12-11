@@ -1,13 +1,16 @@
 import { commonIngredientIds, findIngredient } from "./mockData.js";
-import { mockAuthService, mockDataService } from "./mockServices.js";
+import { mockDataService } from "./mockServices.js";
+import { authMode, authService, canSignInWithGoogle, describeAuthError } from "./authService.js";
 import { diagnoseNoResult, evaluatePair, findPlans, replacementOptions } from "./recommendationEngine.js";
 
 const app = document.querySelector("#app");
 const toast = document.querySelector("#toast");
 const state = {
-  user: null, catalog: [], recipes: [], view: "plan", ingredients: [],
+  user: null, catalog: [], recipes: [], baseCatalog: [], baseRecipes: [], customRecipes: [], view: "plan", ingredients: [],
   servings: 1, timeLimit: "", dislikedIds: [], plans: [], activePlan: null,
   history: [], swapFor: null, loading: false, error: "", noResultReasons: [], lastQuery: null,
+  recipeFormOpen: false, editingRecipeId: null,
+  recipeDraft: { name: "", timeMinutes: "", ingredients: [{ name: "", amount: "", unit: "" }], steps: "" },
 };
 let toastTimer;
 
@@ -22,6 +25,31 @@ function notify(message) {
   toastTimer = setTimeout(() => toast.classList.remove("show"), 2800);
 }
 const userKey = () => state.user?.uid;
+function emptyRecipeDraft() { return { name: "", timeMinutes: "", ingredients: [{ name: "", amount: "", unit: "" }], steps: "" }; }
+async function loadUserData(uid) {
+  const [prefs, history, customRecipes] = await Promise.all([
+    mockDataService.getPreferences(uid), mockDataService.getHistory(uid), mockDataService.getCustomRecipes(uid),
+  ]);
+  state.dislikedIds = prefs.dislikedIngredientIds ?? [];
+  state.history = history.slice(0, 5);
+  state.customRecipes = customRecipes;
+  state.catalog = structuredClone(state.baseCatalog);
+  state.recipes = [...state.baseRecipes, ...customRecipes];
+  for (const recipe of customRecipes) {
+    for (const item of recipe.ingredients) {
+      if (!state.catalog.some((ingredient) => ingredient.id === item.ingredientId)) {
+        state.catalog.push({ id: item.ingredientId, name: item.name, unit: item.unit, aliases: [], quick: false, custom: true });
+      }
+    }
+  }
+}
+function clearUserDataFromView() {
+  state.dislikedIds = [];
+  state.history = [];
+  state.customRecipes = [];
+  state.recipes = [...state.baseRecipes];
+  state.catalog = structuredClone(state.baseCatalog);
+}
 function currentOptions() {
   return {
     servings: Number(state.servings),
@@ -53,11 +81,11 @@ function renderLogin() {
         <div class="login-card">
           <span class="eyebrow">WELCOME TO SMARTMEAL</span>
           <h2>登入開始規劃</h2>
-          <p>使用 Google 帳戶登入，讓不吃食材偏好與料理紀錄隨帳戶保存。</p>
-          <button class="google-button" id="googleLogin" type="button"><span class="google-g" aria-hidden="true">G</span><span>${state.loading ? "正在模擬登入…" : "使用 Google 登入"}</span></button>
-          <div class="demo-note"><strong>課程展示模式</strong><br>目前使用模擬帳戶與瀏覽器本機資料；尚未連接 Firebase 或 Google OAuth。</div>
+          <p>使用 Google 帳戶登入 SmartMeal。</p>
+          <button class="google-button" id="googleLogin" type="button" ${state.loading || !canSignInWithGoogle ? "disabled" : ""}><span class="google-g" aria-hidden="true">G</span><span>${state.loading ? "正在連接 Google…" : "使用 Google 登入"}</span></button>
+          ${authMode === "firebase" ? `<div class="demo-note"><strong>Google 登入已設定</strong><br>食譜與個人偏好目前仍使用展示資料；Firestore 尚未串接。</div>` : authMode === "demo" ? `<div class="demo-note"><strong>課程展示模式</strong><br>目前使用模擬帳戶與瀏覽器本機資料。移除網址的 <code>?demo=1</code> 可返回正式登入。</div>` : `<div class="demo-note"><strong>Firebase 設定尚未完成</strong><br>填入 Firebase Web App 設定並啟用 Google Provider 後，即可登入。</div>`}
           ${state.error ? `<div class="form-error show" role="alert">${esc(state.error)}</div>` : ""}
-          <p class="small-print">登入即代表你了解這是模擬環境，資料不會送往 Google 或 Firebase。</p>
+          <p class="small-print">應用程式不會儲存你的 Google 密碼。</p>
         </div>
       </section>
     </main>`;
@@ -76,11 +104,11 @@ function renderShell(content, title, subtitle = "") {
           <button class="nav-button ${active === "settings" ? "active" : ""}" data-nav="settings"><span class="nav-icon" aria-hidden="true">◉</span><span class="nav-text">偏好與紀錄</span></button>
         </nav>
         <div class="sidebar-spacer"></div>
-        <div class="sidebar-note"><strong>食材優先</strong><br>優先推薦現有食材可做的料理，也會列出少量補買方案。</div>
-        <div class="profile-mini"><span class="avatar">${esc(initials)}</span><div><strong>${esc(state.user?.displayName)}</strong><span>模擬 Google 帳戶</span></div></div>
+        <div class="sidebar-note"><strong>食材優先</strong><br>優先推薦現有食材可做的料理，也會列出需補買的食材。</div>
+        <div class="profile-mini"><span class="avatar">${esc(initials)}</span><div><strong>${esc(state.user?.displayName)}</strong><span>${authMode === "firebase" ? "Google 帳戶" : "模擬帳戶"}</span></div></div>
       </aside>
       <div class="main-column">
-        <header class="topbar"><div><h1>${esc(title)}</h1>${subtitle ? `<p>${esc(subtitle)}</p>` : ""}</div><div class="top-actions"><span class="demo-badge">DEMO 資料</span><button class="text-button" id="signOut">登出</button></div></header>
+        <header class="topbar"><div><h1>${esc(title)}</h1>${subtitle ? `<p>${esc(subtitle)}</p>` : ""}</div><div class="top-actions"><span class="demo-badge">${authMode === "firebase" ? "展示資料" : "DEMO 資料"}</span><button class="text-button" id="signOut">登出</button></div></header>
         <main class="content" id="mainContent">${content}</main>
       </div>
     </div>`;
@@ -116,7 +144,7 @@ function renderPlan() {
           <div class="input-row"><div class="field" style="flex:1"><label for="ingredientSearch">搜尋食材</label><input class="input" id="ingredientSearch" list="ingredient-list" placeholder="例如：雞蛋、豆腐、高麗菜" autocomplete="off" /><datalist id="ingredient-list">${state.catalog.map((item) => `<option value="${esc(item.name)}"></option>`).join("")}</datalist></div><button class="secondary-button" id="addIngredient" type="button" style="align-self:end">＋ 加入</button></div>
           <div class="quick-list" aria-label="常用食材">${suggestions}</div>
           <div class="ingredient-list" id="ingredientRows">${rows}</div>
-          <p class="helper">數量可以先留白；推薦前須補上數量，或確認手邊足夠。未知數量不會被當作已核實庫存。可新增食材庫外名稱，但推薦只會配對食譜資料中已確認的食材。</p>
+          <p class="helper">數量可以先留白；推薦前須補上數量，或確認手邊足夠。你也可以在「偏好與紀錄」新增個人食譜，讓自訂食材參與推薦。</p>
         </section>
         <section class="card card-pad">
           <div class="card-head"><div><h3>設定這一餐</h3><p>依用餐人數換算食譜份量；烹調時間為可選限制，包含備料。</p></div><span class="section-number">2</span></div>
@@ -129,7 +157,7 @@ function renderPlan() {
         </section>
         ${error}
       </div>
-      <aside class="card cta-card"><span class="eyebrow" style="color:#e6b78c">SMART PLANNING</span><h3>讓現有食材剛好成餐</h3><p>每道菜至少使用一項你選的食材。可直接製作的方案排前面，也會列出最多缺 3 種必要食材的補買方案。</p><button class="primary-button" id="getRecommendations" type="button" ${state.loading ? "disabled" : ""}>${state.loading ? `<span class="loading-dot"></span> 正在整理食譜…` : "取得料理推薦　→"}</button><div class="mini-fact"><b>01</b><span>最多兩組方案，每組兩道不同料理。</span></div><div class="mini-fact"><b>02</b><span>共用食材會加總，缺料也會合併列出。</span></div><div class="mini-fact"><b>03</b><span>料理資料為模擬食譜，不連接 Firebase。</span></div></aside>
+      <aside class="card cta-card"><span class="eyebrow" style="color:#e6b78c">SMART PLANNING</span><h3>讓現有食材剛好成餐</h3><p>每道菜至少使用一項你選的食材。缺少的必要食材會合併計算並列出補買數量。</p><button class="primary-button" id="getRecommendations" type="button" ${state.loading ? "disabled" : ""}>${state.loading ? `<span class="loading-dot"></span> 正在整理食譜…` : "取得料理推薦　→"}</button><div class="mini-fact"><b>01</b><span>最多兩組方案，每組兩道不同料理。</span></div><div class="mini-fact"><b>02</b><span>共用食材會加總，缺料也會合併列出。</span></div><div class="mini-fact"><b>03</b><span>清單外食材可新增個人食譜後參與推薦。</span></div></aside>
     </div>`;
   renderShell(content, "料理規劃", "從現有食材開始，快速完成一餐");
 }
@@ -156,11 +184,11 @@ function renderResults() {
   const shoppingPlans = state.plans.filter((plan) => plan.missingIngredientCount > 0);
   const resultGroups = [
     readyPlans.length ? `<section class="results-group"><div class="results-group-head"><div><span class="eyebrow">READY WITH YOUR INGREDIENTS</span><h3>現有食材可做</h3></div><span class="group-count">${readyPlans.length} 組</span></div><div class="results-list">${readyPlans.map((plan) => renderPlanCard(plan, state.plans.indexOf(plan))).join("")}</div></section>` : "",
-    shoppingPlans.length ? `<section class="results-group"><div class="results-group-head"><div><span class="eyebrow">A FEW THINGS TO BUY</span><h3>補買少量食材可做</h3><p>每組最多補買 3 種必要食材，已合併兩道菜的共用缺料。</p></div><span class="group-count">${shoppingPlans.length} 組</span></div><div class="results-list">${shoppingPlans.map((plan) => renderPlanCard(plan, state.plans.indexOf(plan))).join("")}</div></section>` : "",
+    shoppingPlans.length ? `<section class="results-group"><div class="results-group-head"><div><span class="eyebrow">INGREDIENTS TO BUY</span><h3>補齊食材後可做</h3><p>缺少的必要食材與數量已合併列出，共用食材只會計算一次。</p></div><span class="group-count">${shoppingPlans.length} 組</span></div><div class="results-list">${shoppingPlans.map((plan) => renderPlanCard(plan, state.plans.indexOf(plan))).join("")}</div></section>` : "",
   ].filter(Boolean).join("");
   const resultContent = state.plans.length
     ? `<div class="results-toolbar"><button class="back-link" data-nav="plan">← 返回修改食材與條件</button><span class="step-pill">${state.plans.length} 組推薦方案</span></div>${resultGroups}`
-    : `<section class="card no-results"><div class="no-results-mark" aria-hidden="true">⌕</div><h3>目前條件找不到符合的兩道菜方案</h3><p>每道料理都需用到至少一項你選的食材，並且最多補買 3 種必要食材。可檢查數量、偏好與時間條件後再試一次。</p>${reasonList}<div class="suggestion-row"><button class="secondary-button" data-nav="plan">修改食材與條件</button></div></section>`;
+    : `<section class="card no-results"><div class="no-results-mark" aria-hidden="true">⌕</div><h3>目前條件找不到符合的兩道菜方案</h3><p>每道料理都需用到至少一項你選的食材。可檢查數量、偏好與時間條件後再試一次。</p>${reasonList}<div class="suggestion-row"><button class="secondary-button" data-nav="plan">修改食材與條件</button></div></section>`;
   const content = `<div class="page-intro"><div><span class="eyebrow">YOUR MEAL PLANS</span><h2>為你配好的兩道菜</h2><p>現有食材可做的方案優先顯示；需要補買的食材與數量會列在方案旁。</p></div><span class="step-pill">STEP 02 / 02</span></div>${resultContent}`;
   renderShell(content, "推薦結果", state.plans.length ? "選一組方案，查看食材總量與料理步驟" : "請調整輸入條件");
 }
@@ -192,11 +220,37 @@ function renderSwapPanel(plan, recipe) {
   return `<div class="swap-panel"><strong>選擇可行替代料理</strong><p class="helper">替換後會重新核算所有食材總量；不符合條件的料理不會列出。</p><div class="swap-options">${options.length ? options.slice(0, 6).map((option) => { const replacement = option.recipes.find((item) => item.id !== other.id); return `<div class="swap-option"><div><strong>${esc(replacement.emoji)} ${esc(replacement.name)}</strong><span>${replacement.totalMinutes} 分鐘 · 總量符合</span></div><button class="secondary-button" data-choose-replacement="${esc(recipe.id)}|${esc(replacement.id)}">選擇</button></div>`; }).join("") : `<div class="empty-state">目前沒有符合條件的替代料理。請保留原方案或修改食材。</div>`}</div><button class="text-button" data-close-swap>取消</button></div>`;
 }
 
+function renderCustomRecipeForm() {
+  if (!state.recipeFormOpen) return "";
+  const draft = state.recipeDraft;
+  const ingredientRows = draft.ingredients.map((item, index) => `<div class="custom-ingredient-row">
+    <input class="input" data-recipe-name aria-label="第 ${index + 1} 項食材名稱" placeholder="食材名稱" value="${esc(item.name)}" />
+    <input class="input" data-recipe-amount aria-label="第 ${index + 1} 項每份用量" type="number" min="0.01" step="any" placeholder="每份用量" value="${esc(item.amount)}" />
+    <input class="input" data-recipe-unit aria-label="第 ${index + 1} 項單位" maxlength="12" placeholder="單位（如 g、個）" value="${esc(item.unit)}" />
+    <button class="icon-button" type="button" data-remove-recipe-ingredient="${index}" aria-label="移除第 ${index + 1} 項食材">×</button>
+  </div>`).join("");
+  return `<div class="custom-recipe-editor" id="customRecipeForm"><div class="form-grid">
+      <div class="field"><label for="customRecipeName">食譜名稱</label><input class="input" id="customRecipeName" maxlength="60" placeholder="例如：奶油蘑菇義大利麵" value="${esc(draft.name)}" /></div>
+      <div class="field"><label for="customRecipeTime">製作時間（分鐘）</label><input class="input" id="customRecipeTime" type="number" min="1" step="1" placeholder="例如：20" value="${esc(draft.timeMinutes)}" /></div>
+    </div>
+    <div class="field custom-recipe-field"><span class="field-label">食材與每份用量</span><div class="custom-recipe-ingredients">${ingredientRows}</div><button class="outline-button" id="addRecipeIngredient" type="button">＋ 新增食材</button></div>
+    <div class="field custom-recipe-field"><label for="customRecipeSteps">料理步驟</label><textarea class="input custom-recipe-steps" id="customRecipeSteps" rows="4" placeholder="每一行輸入一個步驟">${esc(draft.steps)}</textarea><p class="helper">每份用量會依用餐人數換算；步驟請逐行輸入。</p></div>
+    <div class="settings-actions"><button class="primary-button" id="saveCustomRecipe" type="button">${state.editingRecipeId ? "儲存修改" : "儲存食譜"}</button><button class="outline-button" id="cancelCustomRecipe" type="button">取消</button></div>
+  </div>`;
+}
+
 function renderSettings() {
   const options = state.catalog.filter((item) => !["oil", "soy", "water"].includes(item.id)).map((item) => `<label class="preference-pill"><input type="checkbox" value="${esc(item.id)}" data-setting-dislike ${state.dislikedIds.includes(item.id) ? "checked" : ""} /><span>${esc(item.name)}</span></label>`).join("");
   const history = state.history.length ? `<div class="history-list">${state.history.map((entry) => `<div class="history-row"><div><strong>${entry.names.map(esc).join(" ＋ ")}</strong><span>${entry.servings} 人份 · ${new Date(entry.completedAt).toLocaleDateString("zh-TW")}</span></div><span>已完成</span></div>`).join("")}</div>` : `<div class="empty-state">完成料理後，可在這裡查看最近五筆紀錄。紀錄只存在模擬帳戶的瀏覽器本機資料。</div>`;
-  const content = `<div class="page-intro"><div><span class="eyebrow">YOUR SPACE</span><h2>個人偏好與紀錄</h2><p>管理不吃的食材，查看最近完成的料理。偏好與紀錄以模擬資料保存於本機。</p></div><span class="step-pill">${esc(state.user?.email || "Demo account")}</span></div><div class="settings-grid"><section class="card"><h3>不吃的食材</h3><p>套用於所有推薦與替換結果。首版不涵蓋過敏或醫療建議。</p><div class="preference-options">${options}</div><div class="settings-actions"><button class="primary-button" id="savePreferences">儲存偏好</button></div></section><section class="card"><h3>最近完成</h3><p>最多保留最近五筆料理紀錄。</p>${history}</section></div><div class="settings-grid" style="margin-top:1rem"><section class="card"><h3>資料與展示環境</h3><p>目前以模擬 Google 帳戶、模擬食譜及瀏覽器儲存操作。此版本沒有呼叫 Firebase 或外部 AI API。</p><div class="privacy-callout">目前登入的展示帳戶：<strong>${esc(state.user?.email)}</strong><br>此裝置的本機資料會在清除偏好及紀錄或瀏覽器資料後移除。</div></section><section class="card"><h3>清除個人資料</h3><p>移除模擬帳戶保存的不吃食材偏好與最近完成紀錄。</p><button class="danger-button" id="clearPersonalData">清除偏好與紀錄</button></section></div>`;
-  renderShell(content, "個人偏好與紀錄", "你的偏好設定只影響目前模擬帳戶");
+  const accountType = authMode === "firebase" ? "Google 帳戶" : "模擬帳戶";
+  const storageDescription = authMode === "firebase"
+    ? "Google 身分由 Firebase Authentication 驗證；自訂食譜、偏好與完成紀錄按 UID 分開儲存在此瀏覽器，Firestore 尚未串接。"
+    : "目前使用模擬 Google 帳戶；自訂食譜、偏好與完成紀錄按帳戶分開存在此瀏覽器。";
+  const customRecipeList = state.customRecipes.length
+    ? `<div class="custom-recipe-list">${state.customRecipes.map((recipe) => `<article class="custom-recipe-item"><div><strong>🍳 ${esc(recipe.name)}</strong><p>${recipe.totalMinutes} 分鐘 · ${recipe.ingredients.map((item) => `${esc(item.name)} ${formatAmount(item.amount)} ${esc(item.unit)}`).join("、")}</p></div><div class="custom-recipe-actions"><button class="outline-button" type="button" data-edit-recipe="${esc(recipe.id)}">編輯</button><button class="danger-button" type="button" data-delete-recipe="${esc(recipe.id)}">刪除</button></div></article>`).join("")}</div>`
+    : `<div class="empty-state">建立個人食譜後，這些料理會依你填寫的食材與每份用量參與推薦。</div>`;
+  const content = `<div class="page-intro"><div><span class="eyebrow">YOUR SPACE</span><h2>個人偏好與紀錄</h2><p>管理不吃的食材、建立個人食譜，並查看最近完成的料理。</p></div><span class="step-pill">${esc(state.user?.email || "Demo account")}</span></div><div class="settings-grid"><section class="card"><h3>不吃的食材</h3><p>套用於所有推薦與替換結果。首版不涵蓋過敏或醫療建議。</p><div class="preference-options">${options}</div><div class="settings-actions"><button class="primary-button" id="savePreferences">儲存偏好</button></div></section><section class="card"><h3>最近完成</h3><p>最多保留最近五筆料理紀錄。</p>${history}</section></div><section class="card custom-recipes-card"><div class="custom-recipes-heading"><div><h3>我的自訂食譜</h3><p>只屬於目前登入帳戶，並會和已確認食譜一起參與推薦。</p></div><button class="secondary-button" id="createCustomRecipe" type="button">＋ 新增食譜</button></div>${customRecipeList}${renderCustomRecipeForm()}</section><div class="settings-grid" style="margin-top:1rem"><section class="card"><h3>資料與帳戶</h3><p>${storageDescription}</p><div class="privacy-callout">目前登入：${accountType} <strong>${esc(state.user?.email)}</strong><br>此裝置的本機資料會在清除偏好及紀錄或瀏覽器資料後移除。</div></section><section class="card"><h3>清除個人資料</h3><p>移除此瀏覽器保存的不吃食材偏好、完成紀錄與自訂食譜。</p><button class="danger-button" id="clearPersonalData">清除偏好、紀錄與食譜</button></section></div>`;
+  renderShell(content, "個人偏好與紀錄", "管理你的偏好並查看最近完成的料理");
 }
 
 function render() {
@@ -237,7 +291,8 @@ function generateRecommendations() {
   const invalid = state.ingredients.find((item) => item.amount !== "" && (!Number.isFinite(Number(item.amount)) || Number(item.amount) <= 0));
   if (invalid) { setPlanError(`${ingredientById(invalid.ingredientId)?.name}的數量必須大於 0。`); document.querySelector(`[data-amount="${invalid.ingredientId}"]`)?.focus(); return; }
   state.loading = true; state.error = ""; state.view = "plan"; render();
-  setTimeout(async () => {
+  setTimeout(() => {
+    state.recipes = [...state.baseRecipes, ...state.customRecipes];
     state.plans = findPlans(state.recipes, availableOptions(), 2);
     state.noResultReasons = state.plans.length ? [] : diagnoseNoResult(state.recipes, availableOptions());
     state.lastQuery = { servings: state.servings, timeLimit: state.timeLimit, ingredients: structuredClone(state.ingredients) };
@@ -259,21 +314,83 @@ function openPlan(planId) {
   state.view = "detail"; state.swapFor = null; render();
 }
 
+function readCustomRecipeDraft() {
+  return {
+    name: document.querySelector("#customRecipeName")?.value ?? state.recipeDraft.name,
+    timeMinutes: document.querySelector("#customRecipeTime")?.value ?? state.recipeDraft.timeMinutes,
+    steps: document.querySelector("#customRecipeSteps")?.value ?? state.recipeDraft.steps,
+    ingredients: [...document.querySelectorAll(".custom-ingredient-row")].map((row) => ({
+      name: row.querySelector("[data-recipe-name]")?.value ?? "",
+      amount: row.querySelector("[data-recipe-amount]")?.value ?? "",
+      unit: row.querySelector("[data-recipe-unit]")?.value ?? "",
+    })),
+  };
+}
+
+async function saveCustomRecipeFromForm() {
+  const draft = readCustomRecipeDraft();
+  const name = draft.name.trim();
+  const timeMinutes = Number(draft.timeMinutes);
+  const steps = draft.steps.split(/\r?\n/).map((step) => step.trim()).filter(Boolean);
+  const enteredRows = draft.ingredients.filter((item) => item.name.trim() || item.amount || item.unit.trim());
+  if (!name) { notify("請填寫食譜名稱。"); return; }
+  if (!Number.isInteger(timeMinutes) || timeMinutes < 1) { notify("製作時間請填寫 1 分鐘以上的整數。"); return; }
+  if (!enteredRows.length) { notify("請至少新增一項食材及每份用量。"); return; }
+  if (enteredRows.some((item) => !item.name.trim() || !Number.isFinite(Number(item.amount)) || Number(item.amount) <= 0)) {
+    notify("每項食材都需要名稱及大於 0 的每份用量。"); return;
+  }
+  if (!steps.length) { notify("請至少填寫一個料理步驟。"); return; }
+
+  const recipeIngredients = enteredRows.map((item) => {
+    const ingredientName = item.name.trim();
+    const existing = findIngredient(ingredientName)
+      || state.catalog.find((entry) => entry.name.toLocaleLowerCase("zh-TW") === ingredientName.toLocaleLowerCase("zh-TW"));
+    const id = existing?.id ?? `custom-${encodeURIComponent(ingredientName.toLocaleLowerCase("zh-TW"))}`;
+    const ingredient = existing ?? { id, name: ingredientName, unit: item.unit.trim() || "g", aliases: [], quick: false, custom: true };
+    if (!existing) state.catalog.push(ingredient);
+    const unit = item.unit.trim() || ingredient.unit || "g";
+    return { ingredientId: ingredient.id, name: ingredient.name, amount: Number(item.amount), unit, required: true };
+  });
+  const previous = state.customRecipes.find((recipe) => recipe.id === state.editingRecipeId);
+  const recipe = {
+    id: state.editingRecipeId || (crypto.randomUUID?.() ?? `custom-recipe-${Date.now()}`),
+    name, emoji: "🍳", prepMinutes: 0, cookMinutes: timeMinutes, totalMinutes: timeMinutes,
+    baseServings: 1, status: "user-created", description: "你的個人食譜",
+    ingredients: recipeIngredients, steps,
+    createdAt: previous?.createdAt ?? new Date().toISOString(), updatedAt: new Date().toISOString(),
+  };
+  try {
+    await mockDataService.saveCustomRecipe(userKey(), recipe);
+    const index = state.customRecipes.findIndex((entry) => entry.id === recipe.id);
+    if (index < 0) state.customRecipes.unshift(recipe);
+    else state.customRecipes[index] = recipe;
+    state.recipes = [...state.baseRecipes, ...state.customRecipes];
+    state.recipeFormOpen = false; state.editingRecipeId = null; state.recipeDraft = emptyRecipeDraft();
+    render(); notify(previous ? "自訂食譜已更新，會用於後續推薦。" : "自訂食譜已儲存，會用於後續推薦。");
+  } catch {
+    notify("食譜儲存失敗，請確認瀏覽器允許本機儲存後重試。");
+  }
+}
+
 app.addEventListener("click", async (event) => {
   const target = event.target.closest("button");
   if (!target) return;
   if (target.id === "googleLogin") {
     state.loading = true; state.error = ""; render();
     try {
-      state.user = await mockAuthService.signInWithGoogle();
-      const [prefs, history] = await Promise.all([mockDataService.getPreferences(userKey()), mockDataService.getHistory(userKey())]);
-      state.dislikedIds = prefs.dislikedIngredientIds ?? [];
-      state.history = history.slice(0, 5);
-      state.loading = false; state.view = "plan"; render(); notify("已進入模擬帳戶。");
-    } catch { state.loading = false; state.error = "模擬登入失敗，請重試。"; render(); }
+      state.user = await authService.signInWithGoogle();
+      await loadUserData(userKey());
+      state.loading = false; state.view = "plan"; render(); notify(authMode === "demo" ? "已進入模擬帳戶。" : "Google 登入成功。");
+    } catch (error) { state.loading = false; state.error = describeAuthError(error); render(); }
     return;
   }
-  if (target.id === "signOut") { await mockAuthService.signOut(); state.user = null; state.ingredients = []; state.plans = []; state.activePlan = null; state.view = "plan"; render(); return; }
+  if (target.id === "signOut") {
+    try {
+      await authService.signOut();
+      state.user = null; state.ingredients = []; state.plans = []; state.activePlan = null; state.recipeFormOpen = false; clearUserDataFromView(); state.view = "plan"; render();
+    } catch (error) { notify(describeAuthError(error)); }
+    return;
+  }
   if (target.dataset.nav) { state.view = target.dataset.nav; state.error = ""; render(); return; }
   if (target.dataset.quickAdd) { addIngredient(target.dataset.quickAdd); return; }
   if (target.id === "addIngredient") {
@@ -302,9 +419,43 @@ app.addEventListener("click", async (event) => {
     render(); notify("已加入最近完成紀錄。"); return;
   }
   if (target.id === "savePreferences") { await persistPreferences(); return; }
+  if (target.id === "createCustomRecipe") {
+    state.recipeDraft = emptyRecipeDraft(); state.editingRecipeId = null; state.recipeFormOpen = true; render();
+    document.querySelector("#customRecipeName")?.focus(); return;
+  }
+  if (target.id === "cancelCustomRecipe") {
+    state.recipeFormOpen = false; state.editingRecipeId = null; state.recipeDraft = emptyRecipeDraft(); render(); return;
+  }
+  if (target.id === "addRecipeIngredient") {
+    state.recipeDraft = readCustomRecipeDraft();
+    state.recipeDraft.ingredients.push({ name: "", amount: "", unit: "" });
+    render(); document.querySelector(".custom-ingredient-row:last-child [data-recipe-name]")?.focus(); return;
+  }
+  if (target.dataset.removeRecipeIngredient !== undefined) {
+    state.recipeDraft = readCustomRecipeDraft();
+    state.recipeDraft.ingredients.splice(Number(target.dataset.removeRecipeIngredient), 1);
+    if (!state.recipeDraft.ingredients.length) state.recipeDraft.ingredients.push({ name: "", amount: "", unit: "" });
+    render(); return;
+  }
+  if (target.id === "saveCustomRecipe") { await saveCustomRecipeFromForm(); return; }
+  if (target.dataset.editRecipe) {
+    const recipe = state.customRecipes.find((entry) => entry.id === target.dataset.editRecipe);
+    if (!recipe) return;
+    state.editingRecipeId = recipe.id; state.recipeFormOpen = true;
+    state.recipeDraft = { name: recipe.name, timeMinutes: String(recipe.totalMinutes), ingredients: recipe.ingredients.map((item) => ({ name: item.name || ingredientById(item.ingredientId)?.name || "", amount: String(item.amount), unit: item.unit })), steps: recipe.steps.join("\n") };
+    render(); document.querySelector("#customRecipeName")?.focus(); return;
+  }
+  if (target.dataset.deleteRecipe) {
+    const recipe = state.customRecipes.find((entry) => entry.id === target.dataset.deleteRecipe);
+    if (!recipe || !window.confirm(`刪除自訂食譜「${recipe.name}」？`)) return;
+    await mockDataService.deleteCustomRecipe(userKey(), recipe.id);
+    state.customRecipes = state.customRecipes.filter((entry) => entry.id !== recipe.id);
+    state.recipes = [...state.baseRecipes, ...state.customRecipes];
+    render(); notify("自訂食譜已刪除。"); return;
+  }
   if (target.id === "clearPersonalData") {
-    if (!window.confirm("確定清除這個模擬帳戶的不吃食材偏好與完成紀錄嗎？")) return;
-    await mockDataService.clearPersonalData(userKey()); state.dislikedIds = []; state.history = []; render(); notify("偏好與紀錄已清除。");
+    if (!window.confirm("確定清除此瀏覽器保存的不吃食材偏好、完成紀錄與自訂食譜嗎？")) return;
+    await mockDataService.clearPersonalData(userKey()); await loadUserData(userKey()); state.recipeFormOpen = false; state.editingRecipeId = null; state.recipeDraft = emptyRecipeDraft(); render(); notify("偏好、紀錄與自訂食譜已清除。");
   }
 });
 
@@ -339,6 +490,7 @@ app.addEventListener("change", async (event) => {
 
 app.addEventListener("input", (event) => {
   const target = event.target;
+  if (target.closest("#customRecipeForm")) { state.recipeDraft = readCustomRecipeDraft(); return; }
   if (target.matches("[data-amount]")) {
     const item = state.ingredients.find((entry) => entry.ingredientId === target.dataset.amount);
     if (item) { item.amount = target.value; item.confirmed = false; }
@@ -347,16 +499,29 @@ app.addEventListener("input", (event) => {
 });
 
 async function initialize() {
-  state.user = mockAuthService.getCurrentUser();
   const [catalog, recipes] = await Promise.all([mockDataService.listIngredients(), mockDataService.listRecipes()]);
-  state.catalog = catalog;
-  state.recipes = recipes;
-  if (state.user) {
-    const [prefs, history] = await Promise.all([mockDataService.getPreferences(userKey()), mockDataService.getHistory(userKey())]);
-    state.dislikedIds = prefs.dislikedIngredientIds ?? [];
-    state.history = history.slice(0, 5);
-  }
-  render();
+  state.baseCatalog = catalog;
+  state.baseRecipes = recipes;
+  state.catalog = structuredClone(catalog);
+  state.recipes = [...recipes];
+  let initialStateResolved = false;
+  await new Promise((resolve) => {
+    authService.onAuthStateChanged(async (user) => {
+      state.user = user;
+      if (user) await loadUserData(user.uid);
+      else clearUserDataFromView();
+      render();
+      if (!initialStateResolved) { initialStateResolved = true; resolve(); }
+    }, (error) => {
+      state.error = describeAuthError(error);
+      render();
+      if (!initialStateResolved) { initialStateResolved = true; resolve(); }
+    }).catch((error) => {
+      state.error = describeAuthError(error);
+      render();
+      if (!initialStateResolved) { initialStateResolved = true; resolve(); }
+    });
+  });
 }
 
-initialize().catch(() => { state.error = "模擬資料載入失敗，請重新整理頁面。"; render(); });
+initialize().catch(() => { state.error = "載入頁面資料時發生問題，請重新整理頁面。"; render(); });

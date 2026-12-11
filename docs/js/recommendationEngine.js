@@ -1,9 +1,10 @@
 const EPSILON = 1e-8;
-export const DEFAULT_MAX_MISSING_INGREDIENTS = 3;
 const UNIT_DEFINITIONS = {
   g: { dimension: "mass", factor: 1 }, kg: { dimension: "mass", factor: 1000 },
   ml: { dimension: "volume", factor: 1 }, L: { dimension: "volume", factor: 1000 },
 };
+const RECOMMENDABLE_STATUSES = new Set(["verified", "user-created"]);
+const isRecommendable = (recipe) => RECOMMENDABLE_STATUSES.has(recipe.status);
 
 export function convertAmount(amount, fromUnit, toUnit) {
   if (!Number.isFinite(amount)) return null;
@@ -24,7 +25,7 @@ function isDisliked(recipe, disliked) {
 }
 
 function recipeAllowed(recipe, options) {
-  if (recipe.status !== "verified" || isDisliked(recipe, options.disliked)) return false;
+  if (!isRecommendable(recipe) || isDisliked(recipe, options.disliked)) return false;
   if (options.timeLimit && recipe.totalMinutes > options.timeLimit) return false;
   return true;
 }
@@ -82,11 +83,6 @@ export function evaluatePair(first, second, options) {
     if (toBuy > EPSILON) missingIngredients.push(checked);
   }
 
-  const maxMissing = options.maxMissingIngredients ?? DEFAULT_MAX_MISSING_INGREDIENTS;
-  if (missingIngredients.length > maxMissing) {
-    return { ok: false, reason: "需要補買的必要食材種類超過上限。" };
-  }
-
   const selectedIngredientCount = [...totals.keys()].filter((id) => selectedIds.has(id)).length;
   const timeMinutes = Math.max(first.totalMinutes, second.totalMinutes);
   return {
@@ -127,9 +123,9 @@ export function findPlans(recipes, options, limit = 2) {
 }
 
 export function diagnoseNoResult(recipes, options) {
-  const verified = recipes.filter((recipe) => recipe.status === "verified");
-  if (verified.length < 2) return ["目前食譜資料不足以組成兩道不同料理。"];
-  const withoutDislikes = verified.filter((recipe) => !isDisliked(recipe, options.disliked));
+  const recommendable = recipes.filter(isRecommendable);
+  if (recommendable.length < 2) return ["目前食譜資料不足以組成兩道不同料理。"];
+  const withoutDislikes = recommendable.filter((recipe) => !isDisliked(recipe, options.disliked));
   if (withoutDislikes.length < 2) return ["不吃食材條件排除了足夠的料理，請調整偏好。"];
   const withinTime = options.timeLimit ? withoutDislikes.filter((recipe) => recipe.totalMinutes <= options.timeLimit) : withoutDislikes;
   if (withinTime.length < 2) return ["目前烹調時間上限過短，請放寬時間或取消時間限制。"];
@@ -144,7 +140,6 @@ export function diagnoseNoResult(recipes, options) {
   }
   const mapped = [];
   if (reasons.has("每道料理都必須使用至少一項已選食材。")) mapped.push("目前無法讓兩道料理都使用你選的食材，請增加可用食材或調整條件。");
-  if (reasons.has("需要補買的必要食材種類超過上限。")) mapped.push(`符合的料理組合都需要補買超過 ${options.maxMissingIngredients ?? DEFAULT_MAX_MISSING_INGREDIENTS} 種必要食材。`);
   if (reasons.has("尚有食材數量未確認。")) mapped.push("仍有必要食材數量未核實，請補上數量或確認備足。");
   if (reasons.has("食材單位或數量無法核算。") || reasons.has("食材單位無法核算。")) mapped.push("部分必要食材的數量或單位無法比較。");
   return mapped.length ? mapped.slice(0, 3) : ["目前食材和條件沒有符合的兩道菜方案，請增加食材數量或調整條件。"];
